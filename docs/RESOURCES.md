@@ -50,7 +50,7 @@ The app currently declares `minSdk = 26`, so an OS below API 26 is unsupported. 
 
 The Android workflow uses standard GitHub-hosted `ubuntu-latest` runners, Java 17, Android SDK Platform 36, Build Tools 36.0.0, CMake 3.31.6, and NDK 29.0.13113456. Third-party actions are pinned to verified release commit SHAs in `.github/workflows/android.yml`; the workflow requests only `contents: read`.
 
-GitHub Actions run `49170561776` successfully set up Java 17 and the official Android SDK components, then ran `test lint assembleDebug` and uploaded a debug APK artifact for commit `6be7ad1`. Newer unbuilt changes must be revalidated in a subsequent run.
+GitHub Actions run `49171027253` successfully set up Java 17 and the official Android SDK components, then ran `test lint assembleDebug` and uploaded a debug APK artifact for commit `ec56eb4`. Newer conversation-history changes must be revalidated in a subsequent run.
 
 ## Current environment blockers
 

@@ -1,5 +1,8 @@
 package com.fox.f0x
 
+import android.database.sqlite.SQLiteException
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +34,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +55,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private val Background = Color(0xFF050A13)
 private val Panel = Color(0xFF0C1626)
@@ -59,7 +69,8 @@ private val Muted = Color(0xFF8295AD)
 
 private data class ChatMessage(
     val text: String,
-    val fromUser: Boolean
+    val fromUser: Boolean,
+    val createdAt: Long
 )
 
 private enum class AssistantPage {
@@ -84,19 +95,98 @@ private enum class AssistantPage {
 
 @Composable
 fun ConversationScreen() {
+    val appContext = LocalContext.current.applicationContext
+    val store = remember(appContext) { ConversationStore(appContext) }
     var page by remember { mutableStateOf(AssistantPage.CONVERSATION) }
     var draft by remember { mutableStateOf("") }
+    var historyEnabled by remember { mutableStateOf(true) }
+    var historyUpdating by remember { mutableStateOf(false) }
+    var historyReady by remember { mutableStateOf(false) }
+    var storageError by remember { mutableStateOf<String?>(null) }
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val storageMutex = remember { Mutex() }
+
+    LaunchedEffect(store) {
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                store.historyEnabled() to store.loadMessages()
+            }
+            historyEnabled = saved.first
+            messages.addAll(
+                saved.second.map {
+                    ChatMessage(it.text, it.fromUser, it.createdAt)
+                }
+            )
+        } catch (_: SQLiteException) {
+            storageError = "Could not read conversation history from this device."
+        }
+        historyReady = true
+    }
+
+    DisposableEffect(store) {
+        onDispose { store.close() }
+    }
 
     fun sendMessage() {
         val message = draft.trim()
-        if (message.isNotEmpty()) {
-            messages.add(ChatMessage(message, fromUser = true))
+        if (message.isNotEmpty() && historyReady) {
+            val createdAt = System.currentTimeMillis()
+            if (messages.size >= MAX_MESSAGES_IN_MEMORY) {
+                messages.removeAt(0)
+            }
+            messages.add(ChatMessage(message, fromUser = true, createdAt = createdAt))
             draft = ""
+            if (historyEnabled) {
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            storageMutex.withLock {
+                                store.saveMessage(message, fromUser = true, createdAt = createdAt)
+                            }
+                        }
+                        storageError = null
+                    } catch (_: SQLiteException) {
+                        storageError = "This message could not be saved to conversation history."
+                    }
+                }
+            }
             scope.launch {
                 if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+            }
+        }
+    }
+
+    fun clearHistory() {
+        if (!historyReady) return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    storageMutex.withLock { store.clearMessages() }
+                }
+                messages.clear()
+                storageError = null
+            } catch (_: SQLiteException) {
+                storageError = "Could not clear saved conversation history."
+            }
+        }
+    }
+
+    fun setHistoryEnabled(enabled: Boolean) {
+        if (historyUpdating || !historyReady) return
+        historyUpdating = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    storageMutex.withLock { store.setHistoryEnabled(enabled) }
+                }
+                historyEnabled = enabled
+                storageError = null
+            } catch (_: SQLiteException) {
+                storageError = "Could not update the conversation history setting."
+            } finally {
+                historyUpdating = false
             }
         }
     }
@@ -123,10 +213,27 @@ fun ConversationScreen() {
                 onSend = ::sendMessage,
                 messages = messages,
                 listState = listState,
+                historyEnabled = historyEnabled,
+                historyUpdating = historyUpdating,
+                historyReady = historyReady,
+                storageError = storageError,
                 onNavigate = { page = it }
             )
-            AssistantPage.HISTORY -> HistoryPage(messages, onBack = { page = AssistantPage.CONVERSATION })
-            AssistantPage.SETTINGS -> SettingsPage(onNavigate = { page = it })
+            AssistantPage.HISTORY -> HistoryPage(
+                messages = messages,
+                historyEnabled = historyEnabled,
+                historyReady = historyReady,
+                storageError = storageError,
+                onClear = ::clearHistory,
+                onBack = { page = AssistantPage.CONVERSATION }
+            )
+            AssistantPage.SETTINGS -> SettingsPage(
+                historyEnabled = historyEnabled,
+                historyUpdating = historyUpdating,
+                historyReady = historyReady,
+                onHistoryEnabledChange = ::setHistoryEnabled,
+                onNavigate = { page = it }
+            )
             else -> {
                 val info = pageInfo(page)
                 InformationPage(
@@ -190,6 +297,10 @@ private fun ConversationContent(
     onSend: () -> Unit,
     messages: List<ChatMessage>,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    historyEnabled: Boolean,
+    historyUpdating: Boolean,
+    historyReady: Boolean,
+    storageError: String?,
     onNavigate: (AssistantPage) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -256,8 +367,12 @@ private fun ConversationContent(
         }
 
         Text(
-            text = "INFERENCE UNAVAILABLE · MESSAGES ARE NOT SAVED",
-            color = Muted,
+            text = storageError ?: when {
+                !historyReady -> "LOADING ON-DEVICE HISTORY"
+                historyEnabled -> "HISTORY SAVED ON THIS DEVICE · AI NOT CONNECTED"
+                else -> "HISTORY SAVING OFF · AI NOT CONNECTED"
+            },
+            color = if (storageError == null) Muted else Color(0xFFFF9C9C),
             fontSize = 8.sp,
             letterSpacing = 0.5.sp,
             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
@@ -284,6 +399,7 @@ private fun ConversationContent(
             BasicTextField(
                 value = draft,
                 onValueChange = onDraftChange,
+                enabled = historyReady && !historyUpdating,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 10.dp, vertical = 12.dp),
@@ -298,7 +414,11 @@ private fun ConversationContent(
                 decorationBox = { innerTextField ->
                     Box {
                         if (draft.isEmpty()) {
-                            Text("Message F0X...", color = Muted, fontSize = 14.sp)
+                            Text(
+                                if (historyReady) "Message F0X..." else "Loading history...",
+                                color = Muted,
+                                fontSize = 14.sp
+                            )
                         }
                         innerTextField()
                     }
@@ -307,7 +427,7 @@ private fun ConversationContent(
 
             Button(
                 onClick = onSend,
-                enabled = draft.isNotBlank(),
+                enabled = historyReady && !historyUpdating && draft.isNotBlank(),
                 shape = RoundedCornerShape(13.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Blue,
@@ -346,31 +466,96 @@ private fun ConversationContent(
 }
 
 @Composable
-private fun HistoryPage(messages: List<ChatMessage>, onBack: () -> Unit) {
-    Column(modifier = Modifier.fillMaxSize().padding(top = 20.dp)) {
-        PageTitle("CONVERSATION HISTORY", "CURRENT APP SESSION ONLY")
+private fun HistoryPage(
+    messages: List<ChatMessage>,
+    historyEnabled: Boolean,
+    historyReady: Boolean,
+    storageError: String?,
+    onClear: () -> Unit,
+    onBack: () -> Unit
+) {
+    var confirmClear by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 20.dp)
+    ) {
+        PageTitle(
+            "CONVERSATION HISTORY",
+            if (historyEnabled) "SAVED LOCALLY · MOST RECENT 500 MESSAGES" else "HISTORY SAVING IS OFF"
+        )
         Spacer(modifier = Modifier.height(12.dp))
-        if (messages.isEmpty()) {
-            InfoCard("No messages in this session.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(messages) { MessageBubble(it) }
-            }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "History is not persisted and will be lost when the app process ends.",
+            text = storageError
+                ?: if (historyEnabled) {
+                    "History is stored in the app's private database. Turn saving off in Settings to stop storing new messages."
+                } else {
+                    "New messages are not saved. Previously saved messages remain until you clear them."
+                },
             color = Muted,
             fontSize = 12.sp,
             lineHeight = 18.sp
         )
+        Spacer(modifier = Modifier.height(12.dp))
+        if (messages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                InfoCard("No messages are available on this screen.")
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(messages) { MessageBubble(it) }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { confirmClear = true },
+            enabled = historyReady
+        ) {
+            Text("CLEAR SAVED HISTORY")
+        }
         Spacer(modifier = Modifier.height(16.dp))
         TextButton(onClick = onBack) { Text("BACK TO F0X", color = Ice) }
+    }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear conversation history?") },
+            text = { Text("This permanently removes all saved messages from this device.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmClear = false
+                        onClear()
+                    }
+                ) {
+                    Text("CLEAR")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text("CANCEL")
+                }
+            }
+        )
     }
 }
 
 @Composable
-private fun SettingsPage(onNavigate: (AssistantPage) -> Unit) {
+private fun SettingsPage(
+    historyEnabled: Boolean,
+    historyUpdating: Boolean,
+    historyReady: Boolean,
+    onHistoryEnabledChange: (Boolean) -> Unit,
+    onNavigate: (AssistantPage) -> Unit
+) {
     val links = listOf(
         Triple("MODEL MANAGEMENT", "No model installed", AssistantPage.MODEL),
         Triple("VOICE", "Recognition and speech unavailable", AssistantPage.VOICE),
@@ -393,8 +578,45 @@ private fun SettingsPage(onNavigate: (AssistantPage) -> Unit) {
         contentPadding = PaddingValues(top = 18.dp, bottom = 12.dp)
     ) {
         item { PageTitle("SETTINGS", "DEVICE-LOCAL CONTROLS") }
+        item {
+            HistoryPreference(
+                enabled = historyEnabled,
+                updating = historyUpdating || !historyReady,
+                onEnabledChange = onHistoryEnabledChange
+            )
+        }
         items(links) { (title, subtitle, page) ->
             SettingsLink(title, subtitle, page, onNavigate)
+        }
+    }
+}
+
+@Composable
+private fun HistoryPreference(
+    enabled: Boolean,
+    updating: Boolean,
+    onEnabledChange: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Panel,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("SAVE CONVERSATION HISTORY", color = Ice, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Stored privately on this device", color = Muted, fontSize = 10.sp)
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                enabled = !updating
+            )
         }
     }
 }
@@ -533,7 +755,7 @@ private fun pageInfo(page: AssistantPage): PageInfo = when (page) {
     AssistantPage.MEMORY -> PageInfo(
         "MEMORY",
         "PERSISTENT MEMORY NOT AVAILABLE",
-        "Conversation storage and user-managed long-term memory are not connected. Messages on the conversation screen exist only for this app session."
+        "Conversation history is stored separately when its setting is enabled. User-approved long-term memory, search, editing, and retrieval are not implemented."
     )
     AssistantPage.KNOWLEDGE -> PageInfo(
         "KNOWLEDGE LIBRARY",
@@ -583,7 +805,7 @@ private fun pageInfo(page: AssistantPage): PageInfo = when (page) {
     AssistantPage.PRIVACY -> PageInfo(
         "PRIVACY & SECURITY",
         "LOCAL PROTOTYPE",
-        "The app currently requests no network or microphone permission. Conversation text is held only in app memory for this session and is not sent to an AI service."
+        "The app currently requests no network or microphone permission. When history is enabled, messages are stored in the app-private database; when disabled, new messages stay in memory only."
     )
     AssistantPage.ABOUT -> PageInfo(
         "ABOUT F0X",
