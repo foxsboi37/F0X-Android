@@ -47,7 +47,8 @@ enum class FoxMouthPose {
     CLOSED,
     SLIGHTLY_OPEN,
     WIDE_OPEN,
-    ROUNDED
+    ROUNDED,
+    NARROW
 }
 
 @Composable
@@ -132,6 +133,20 @@ fun FoxAvatar(
         animationSpec = tween(220),
         label = "thinking-gaze"
     )
+    val headTilt by animateFloatAsState(
+        targetValue = if (motionEnabled) {
+            when (expression) {
+                FoxExpression.CURIOUS -> -2.5f
+                FoxExpression.CONFUSED -> 2f
+                FoxExpression.THINKING -> 1f
+                else -> 0f
+            }
+        } else {
+            0f
+        },
+        animationSpec = tween(260),
+        label = "head-tilt"
+    )
     val faceDescription = when (expression) {
         FoxExpression.IDLE -> "F0X, calm and alert"
         FoxExpression.LISTENING -> "F0X, listening"
@@ -154,6 +169,7 @@ fun FoxAvatar(
             .graphicsLayer {
                 scaleX = breathing
                 scaleY = breathing
+                rotationZ = headTilt
             }
             .semantics { contentDescription = faceDescription }
     ) {
@@ -327,6 +343,7 @@ fun FoxAvatar(
             val mouthWidth = w * when {
                 mouthPose == FoxMouthPose.ROUNDED -> 0.13f
                 mouthPose == FoxMouthPose.WIDE_OPEN -> 0.23f
+                mouthPose == FoxMouthPose.NARROW -> 0.11f
                 expression == FoxExpression.LAUGHING -> 0.22f
                 else -> 0.18f
             }
@@ -383,6 +400,7 @@ internal fun resolveMouthOpening(
         FoxMouthPose.SLIGHTLY_OPEN -> 0.25f
         FoxMouthPose.WIDE_OPEN -> 0.72f
         FoxMouthPose.ROUNDED -> 0.52f
+        FoxMouthPose.NARROW -> 0.18f
     }
     return maxOf(poseOpening, amplitude.coerceIn(0f, 1f))
 }

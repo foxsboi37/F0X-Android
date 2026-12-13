@@ -18,8 +18,10 @@ This report distinguishes source changes from behavior that has actually been ru
 - `actionlint` 1.7.12 was downloaded from the official `rhysd/actionlint` GitHub release and its SHA-256 was checked against that release's checksum file.
 - `actionlint .github/workflows/android.yml` passes.
 - `git diff --check` passes.
-- The Android Gradle build was attempted with JDK 17 but stops while resolving Android Gradle Plugin 8.13.2 from Google Maven. Kotlin compilation and the added unit tests therefore have not run.
-- GitHub Actions run `49169648309` ended as `action_required` without starting jobs. The workflow-run approval endpoint is not applicable to this event. No hosted APK build has been verified.
+- A local Android Gradle build with JDK 17 stops while resolving Android Gradle Plugin 8.13.2 from Google Maven.
+- GitHub Actions run `49170561776` succeeded for commit `6be7ad1`, running `test`, `lint`, and `assembleDebug`, and uploaded the `f0x-debug-apk` artifact.
+- The latest follow-up changes to fox head tilt, the narrow viseme, and Fire tablet documentation are not included in that run and still need CI verification.
+- Push-triggered runs ended `action_required` without starting jobs; manually dispatched workflow runs execute successfully.
 
 ## Not yet implemented or verified
 
@@ -27,4 +29,11 @@ This report distinguishes source changes from behavior that has actually been ru
 - No offline speech recognition, TTS playback, audio-amplitude feed, phoneme timing, or lip-sync integration.
 - No persistent conversation, user-controlled memory, personality configuration, knowledge store, backup/restore, phone tools, or background work.
 - No emulator or physical-device validation, including TCL 50 LE rendering, performance, memory use, or reduced-motion behavior.
-- No APK artifact has been produced.
+- A debug APK was produced and uploaded for commit `6be7ad1`; it has not been installed or tested on either device.
+
+## Fire HD 8 (9th generation) compatibility
+
+- Compatibility is not established. The exact Fire OS build, Android API level, ABI, available RAM/storage, graphics behavior, speech APIs, and Google Play services status have not been verified from the tablet or an accessible authoritative source.
+- The project currently declares `minSdk = 26`; devices below API 26 cannot install this build. Do not lower this requirement until the tablet's actual platform and all dependencies are checked.
+- The app currently has no Google Play services dependency. No claim is made about device-side speech engines or sideload installation behavior.
+- Requests to official Amazon developer documentation could not be resolved from this environment, and no Fire tablet is connected for direct inspection.

@@ -40,11 +40,17 @@ Android platform `TextToSpeech` remains a possible lightweight fallback, but an 
 
 Model download metadata must be pinned in the app only after these facts are verified. Runtime compatibility and memory/speed claims require testing on the TCL 50 LE.
 
+## Secondary device: Amazon Fire HD 8 (9th generation)
+
+Compatibility is not verified. The exact Fire OS build/API level, CPU ABI, physical RAM, storage, GPU behavior, offline speech availability, and Google Play services status have not been confirmed from the tablet or an accessible authoritative source. Official Amazon documentation lookup was blocked by DNS resolution in this environment.
+
+The app currently declares `minSdk = 26`, so an OS below API 26 is unsupported. Keep the existing minimum until the actual Fire OS level and the minimum requirements of every AndroidX/native dependency are verified. The current Android app has no Google Play services dependency.
+
 ## GitHub Actions
 
 The Android workflow uses standard GitHub-hosted `ubuntu-latest` runners, Java 17, Android SDK Platform 36, Build Tools 36.0.0, CMake 3.31.6, and NDK 29.0.13113456. Third-party actions are pinned to verified release commit SHAs in `.github/workflows/android.yml`; the workflow requests only `contents: read`.
 
-The workflow has not yet been run successfully. A successful hosted build is required before claiming that it works.
+GitHub Actions run `49170561776` successfully set up Java 17 and the official Android SDK components, then ran `test lint assembleDebug` and uploaded a debug APK artifact for commit `6be7ad1`. Newer unbuilt changes must be revalidated in a subsequent run.
 
 ## Current environment blockers
 

@@ -32,6 +32,15 @@ class FoxAvatarTest {
     }
 
     @Test
+    fun narrowVisemeHasItsOwnOpening() {
+        assertEquals(
+            0.18f,
+            resolveMouthOpening(FoxExpression.SPEAKING, FoxMouthPose.NARROW, 0f),
+            0f
+        )
+    }
+
+    @Test
     fun audioAmplitudeIsClamped() {
         assertEquals(
             1f,
